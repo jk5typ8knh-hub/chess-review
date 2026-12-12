@@ -102,6 +102,22 @@ button:disabled{opacity:.45}
       <button id="sample">Try a sample game</button>
     </div>
   </div>
+  <div class="card">
+    <h2>Puzzles</h2>
+    <p class="mute small">Fresh puzzles from Lichess's free puzzle collection.</p>
+    <div class="row">
+      <select id="ptheme" aria-label="Puzzle theme">
+        <option value="">Any theme</option><option value="mateIn1">Mate in 1</option><option value="mateIn2">Mate in 2</option><option value="mateIn3">Mate in 3</option>
+        <option value="fork">Fork</option><option value="pin">Pin</option><option value="skewer">Skewer</option><option value="hangingPiece">Hanging piece</option>
+        <option value="discoveredAttack">Discovered attack</option><option value="sacrifice">Sacrifice</option><option value="opening">Opening</option>
+        <option value="middlegame">Middlegame</option><option value="endgame">Endgame</option><option value="short">Short (2 moves)</option><option value="long">Long</option>
+      </select>
+      <select id="pdiff" aria-label="Difficulty">
+        <option value="easiest">Easiest</option><option value="easier">Easier</option><option value="normal" selected>Normal</option><option value="harder">Harder</option><option value="hardest">Hardest</option>
+      </select>
+    </div>
+    <div class="row" style="margin-top:8px"><button class="pri" id="pnext0">Random puzzle</button><button id="pdaily">Daily puzzle</button></div>
+  </div>
   <div class="card recent hide" id="recentc"><h2>Recent reviews</h2><div id="recent"></div></div>
   <p class="small mute">Labels and the game rating follow chess.com's ideas but use this page's own formulas, so numbers won't match chess.com exactly. Engine: Stockfish 18 lite (GPLv3). Pieces: Cburnett (CC BY-SA 3.0).</p>
 </section>
@@ -135,6 +151,24 @@ button:disabled{opacity:.45}
       <div class="card"><svg id="graph" aria-label="Evaluation graph, tap to jump"></svg></div>
       <div class="card" id="summary"></div>
       <div class="card"><h2>Moves</h2><div id="moves"></div></div>
+    </div>
+  </div>
+</section>
+
+<section id="puzzle" class="hide">
+  <div class="row" style="justify-content:space-between;margin-bottom:6px">
+    <button id="pback" style="flex:none">‹ Home</button>
+    <span id="pscore" class="small mute" style="flex:none"></span>
+  </div>
+  <div class="grid">
+    <div>
+      <div class="player" id="pinfo"></div>
+      <svg id="pboard" viewBox="0 0 320 320" role="img" aria-label="Puzzle board" style="width:100%;aspect-ratio:1;display:block;border-radius:6px;cursor:pointer;user-select:none;-webkit-user-select:none"></svg>
+    </div>
+    <div>
+      <div class="card" id="pmsg"></div>
+      <div class="row" style="margin-bottom:12px"><button id="phint">Hint</button><button id="psol">Show solution</button><button class="pri" id="pnext">Next puzzle</button></div>
+      <p class="small mute" id="plink"></p>
     </div>
   </div>
 </section>
@@ -702,6 +736,120 @@ $('board').addEventListener('touchstart', e => { tx = e.touches[0].clientX; }, {
 $('board').addEventListener('touchend', e => { if (tx === null) return; const dx = e.changedTouches[0].clientX - tx; tx = null; if (Math.abs(dx) > 40) { swiped = true; nav(dx < 0 ? 1 : -1); } });
 $('board').addEventListener('click', e => { if (swiped) { swiped = false; return; } boardTap(e); });
 $('mc').addEventListener('click', e => { if (e.target.closest('#varback')) return go(V ? V.base : cur); const b = e.target.closest('.vchip'); if (b && V) { sel = null; V.cur = +b.dataset.v; render(); } });
+/* ---------- puzzles (Lichess public API) ---------- */
+let Z = null; // {id, rating, themes, fen, sol, step, last, sel, targets, failed, hinted, done}
+const pstats = store.get('ga-puz') || {rating: 1200, solved: 0, tried: 0};
+function showView(id){ for (const v of ['start','review','puzzle']) $(v).classList.toggle('hide', v !== id); window.scrollTo(0, 0); }
+function puzScore(){ $('pscore').textContent = `Solved ${pstats.solved} of ${pstats.tried} · puzzle rating ${Math.round(pstats.rating)}`; }
+function drawPuz(anim){
+  const c = new Chess(Z.fen), bd = c.board();
+  let s = '';
+  for (let r = 0; r < 8; r++) for (let f = 0; f < 8; f++) { const [x,y] = sqXY(FILES[f] + (8 - r)); s += `<rect x="${x}" y="${y}" width="40" height="40" fill="${(r+f)%2 ? 'var(--dk)' : 'var(--lt)'}"/>`; }
+  if (Z.last) for (const sq of [Z.last.from, Z.last.to]) { const [x,y] = sqXY(sq); s += `<rect x="${x}" y="${y}" width="40" height="40" fill="${Z.lastBad ? 'var(--blunder)' : '#f5d742'}" opacity=".45"/>`; }
+  if (Z.hintSq) { const [x,y] = sqXY(Z.hintSq); s += `<rect x="${x+2}" y="${y+2}" width="36" height="36" fill="none" stroke="var(--best)" stroke-width="4"/>`; }
+  if (c.inCheck()) { const k = bd.flat().find(p => p && p.type === 'k' && p.color === c.turn()); if (k) { const [x,y] = sqXY(k.square); s += `<circle cx="${x+20}" cy="${y+20}" r="19" fill="#e33" opacity=".5"/>`; } }
+  for (let i = 0; i < 8; i++) {
+    const fl = flipped ? FILES[7-i] : FILES[i], rk = flipped ? i + 1 : 8 - i;
+    s += `<text x="${i*40+37}" y="317" font-size="8" text-anchor="end" fill="${i%2 ? 'var(--lt)' : 'var(--dk)'}" font-weight="700">${fl}</text><text x="2" y="${i*40+9}" font-size="8" fill="${i%2 ? 'var(--lt)' : 'var(--dk)'}" font-weight="700">${rk}</text>`;
+  }
+  for (const row of bd) for (const p of row) if (p) { const [x,y] = sqXY(p.square); s += `<use href="#${p.color}${p.type}" x="${x}" y="${y}" data-sq="${p.square}"/>`; }
+  if (Z.sel) { const [x,y] = sqXY(Z.sel); s += `<rect x="${x}" y="${y}" width="40" height="40" fill="#f5d742" opacity=".5"/>`;
+    for (const t of Z.targets) { const [a,b] = sqXY(t.to); s += t.captured ? `<circle cx="${a+20}" cy="${b+20}" r="17" fill="none" stroke="#000" stroke-opacity=".3" stroke-width="4"/>` : `<circle cx="${a+20}" cy="${b+20}" r="6" fill="#000" opacity=".28"/>`; } }
+  $('pboard').innerHTML = s;
+  if (anim && Z.last && !still.matches) {
+    const el = $('pboard').querySelector(`use[data-sq="${Z.last.to}"]`);
+    if (el) { const [x1,y1] = sqXY(Z.last.from), [x2,y2] = sqXY(Z.last.to); el.style.transition = 'none'; el.style.transform = `translate(${x1-x2}px,${y1-y2}px)`; el.getBoundingClientRect();
+      requestAnimationFrame(() => requestAnimationFrame(() => { el.style.transition = 'transform .3s ease-out'; el.style.transform = 'translate(0px,0px)'; })); }
+  }
+}
+function puzMsg(html){ $('pmsg').innerHTML = html; }
+function puzApply(uci){
+  const c = new Chess(Z.fen), m = c.move({from: uci.slice(0,2), to: uci.slice(2,4), promotion: uci[4] || 'q'});
+  Z.fen = c.fen(); Z.last = m; Z.lastBad = false; Z.sel = null; Z.targets = []; Z.hintSq = null;
+  return m;
+}
+function puzFinish(ok){
+  Z.done = true;
+  if (!Z.counted) {
+    Z.counted = true; pstats.tried++;
+    const exp = 1 / (1 + 10 ** ((Z.rating - pstats.rating) / 400)), win = ok && !Z.failed && !Z.hinted ? 1 : 0;
+    pstats.solved += win; pstats.rating += 32 * (win - exp); store.set('ga-puz', pstats);
+  }
+  puzScore();
+  puzMsg(ok && !Z.failed && !Z.hinted ? `<div class="mhead">${badge('best')}<span>Solved!</span></div><p>Nice work. Tap Next puzzle for another.</p>`
+    : `<div class="mhead">${badge(ok ? 'good' : 'mistake')}<span>${ok ? 'Solved, with help' : 'Here is the solution'}</span></div><p class="mute">It counts as a miss for your puzzle rating. Tap Next puzzle to keep going.</p>`);
+}
+function puzTry(from, to){
+  const want = Z.sol[Z.step], c = new Chess(Z.fen);
+  let m; try { m = c.move({from, to, promotion: want && want.slice(0,4) === from + to ? (want[4] || 'q') : 'q'}); } catch { return; }
+  const uci = m.from + m.to + (m.promotion || '');
+  const lastStep = Z.step === Z.sol.length - 1;
+  if (uci === want || (lastStep && c.isCheckmate())) {
+    puzApply(uci); Z.step++; drawPuz(true);
+    if (Z.step >= Z.sol.length) return puzFinish(true);
+    puzMsg(`<div class="mhead">${badge('best')}<span>${esc(m.san)} is correct</span></div><p class="mute">Keep going…</p>`);
+    setTimeout(() => { if (!Z || Z.done) return; puzApply(Z.sol[Z.step]); Z.step++; drawPuz(true); puzMsg(`<div class="mhead">${badge('best')}<span>${esc(Z.last.san)} was the reply</span></div><p>Your move: find the best continuation.</p>`); }, 450);
+  } else {
+    Z.failed = true; Z.sel = null; Z.targets = [];
+    const bad = {from: m.from, to: m.to};
+    Z.last = bad; Z.lastBad = true; drawPuz();
+    puzMsg(`<div class="mhead">${badge('mistake')}<span>${esc(m.san)} isn't it</span></div><p>Try again, or tap Hint.</p>`);
+  }
+}
+$('pboard').addEventListener('click', e => {
+  if (!Z || Z.done || Z.busy) return;
+  const r = $('pboard').getBoundingClientRect();
+  let f = Math.floor((e.clientX - r.left) / r.width * 8), rk = 7 - Math.floor((e.clientY - r.top) / r.height * 8);
+  if (f < 0 || f > 7 || rk < 0 || rk > 7) return;
+  if (flipped) { f = 7 - f; rk = 7 - rk; }
+  const sq = FILES[f] + (rk + 1);
+  if (Z.sel && Z.targets.some(t => t.to === sq)) return puzTry(Z.sel, sq);
+  const c = new Chess(Z.fen), pc = c.get(sq);
+  if (pc && pc.color === c.turn() && Z.sel !== sq) { Z.sel = sq; Z.targets = c.moves({square: sq, verbose: true}); } else { Z.sel = null; Z.targets = []; }
+  drawPuz();
+});
+async function loadPuzzle(daily){
+  showView('puzzle'); puzScore();
+  puzMsg('<p class="mute">Getting a puzzle from Lichess…</p>'); $('pboard').innerHTML = ''; $('pinfo').textContent = ''; $('plink').textContent = '';
+  try {
+    const q = new URLSearchParams(); if ($('ptheme').value) q.set('angle', $('ptheme').value); q.set('difficulty', $('pdiff').value);
+    const r = await fetch(daily ? 'https://lichess.org/api/puzzle/daily' : 'https://lichess.org/api/puzzle/next?' + q, {headers: {Accept: 'application/json'}});
+    if (!r.ok) throw new Error('Lichess answered ' + r.status);
+    const d = await r.json(), pz = d.puzzle, sans = (d.game.pgn || '').trim().split(/\s+/).filter(t => t && !/^\d+\.+$/.test(t) && !/^(1-0|0-1|1\/2-1\/2|\*)$/.test(t));
+    const sol = pz.solution || [];
+    // position before the opponent's last move, then the last move itself
+    let c = null;
+    for (const n of [pz.initialPly + 1, sans.length, pz.initialPly]) {
+      const t = new Chess(); let ok = true;
+      for (const s of sans.slice(0, n)) { try { t.move(s); } catch { ok = false; break; } }
+      if (!ok) continue;
+      try { new Chess(t.fen()).move({from: sol[0].slice(0,2), to: sol[0].slice(2,4), promotion: sol[0][4] || 'q'}); c = t; break; } catch {}
+    }
+    if (!c) throw new Error('Could not set up this puzzle');
+    const hist = c.history({verbose: true}), last = hist[hist.length - 1];
+    Z = {id: pz.id, rating: pz.rating, themes: pz.themes || [], sol, step: 0, fen: last ? last.before : c.fen(), last: null, sel: null, targets: []};
+    flipped = c.turn() === 'b';
+    drawPuz();
+    const names = Z.themes.slice(0, 4).map(t => t.replace(/([A-Z]|\d+)/g, ' $1').toLowerCase()).join(', ');
+    $('pinfo').innerHTML = `<span>${c.turn() === 'w' ? '○ White' : '● Black'} to move</span><span class="acc">Rated ${esc(pz.rating)}</span>`;
+    $('plink').innerHTML = `Themes: ${esc(names)} · <a href="https://lichess.org/training/${encodeURIComponent(pz.id)}">open on Lichess</a>`;
+    puzMsg(`<div class="mhead">Find the best move</div><p class="mute">You play ${c.turn() === 'w' ? 'White' : 'Black'}. Tap a piece, then a square.</p>`);
+    if (last) { Z.busy = true; setTimeout(() => { if (!Z || Z.id !== pz.id) return; Z.busy = false; puzApply(last.from + last.to + (last.promotion || '')); drawPuz(true); }, 600); }
+  } catch (e) {
+    Z = null;
+    puzMsg(`<p id="err">${esc(e.name === 'TypeError' ? "Couldn't reach Lichess. Check your connection and try again." : e.message)}</p>`);
+  }
+}
+$('pnext0').onclick = () => loadPuzzle(false);
+$('pdaily').onclick = () => loadPuzzle(true);
+$('pnext').onclick = () => loadPuzzle(false);
+$('pback').onclick = () => { Z = null; showView('start'); showRecent(); };
+$('phint').onclick = () => { if (!Z || Z.done || Z.busy) return; Z.hinted = true; Z.hintSq = Z.sol[Z.step].slice(0,2); drawPuz(); };
+$('psol').onclick = async () => {
+  if (!Z || Z.done || Z.busy) return; Z.hinted = true; Z.busy = true; const id = Z.id;
+  while (Z && Z.id === id && Z.step < Z.sol.length) { puzApply(Z.sol[Z.step]); Z.step++; drawPuz(true); await new Promise(r => setTimeout(r, 650)); }
+  if (Z && Z.id === id) { Z.busy = false; puzFinish(false); }
+};
 const graphRO = new ResizeObserver(() => { if (G) drawGraph(); }); graphRO.observe($('graph'));
 }
 </script>
