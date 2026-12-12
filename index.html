@@ -391,7 +391,7 @@ function drawBoard(){
     s += `<text x="${i*40+37}" y="317" font-size="8" text-anchor="end" fill="${i%2 ? 'var(--lt)' : 'var(--dk)'}" font-weight="700">${fl}</text>`;
     s += `<text x="2" y="${i*40+9}" font-size="8" fill="${i%2 ? 'var(--lt)' : 'var(--dk)'}" font-weight="700">${rk}</text>`;
   }
-  for (const row of bd) for (const p of row) if (p) { const [x,y] = sqXY(p.square); s += `<use href="#${p.color}${p.type}" x="${x}" y="${y}"/>`; }
+  for (const row of bd) for (const p of row) if (p) { const [x,y] = sqXY(p.square); s += `<use href="#${p.color}${p.type}" x="${x}" y="${y}" data-sq="${p.square}"/>`; }
   // arrows: what should have been played (if not best), and the engine's next move
   if (m && res && !['best','great','brilliant'].includes(res.k) && G.an[cur-1]?.best) { const u = G.an[cur-1].best; s += arrow(u.slice(0,2), u.slice(2,4), '#2e9b57', .8); }
   if ($('arrow').checked && G.an[cur]?.best && cur < G.moves.length) { const u = G.an[cur].best; s += arrow(u.slice(0,2), u.slice(2,4), '#3f78d1', .55); }
@@ -466,7 +466,25 @@ function drawSummary(){
 
 function render(){ drawBoard(); drawEval(); drawPlayers(); drawCard(); drawMoves(); drawGraph(); drawSummary();
 }
-function go(i){ cur = Math.max(0, Math.min(G.moves.length, i)); render(); }
+const still = matchMedia('(prefers-reduced-motion: reduce)');
+function slide(from, to){
+  if (Math.abs(to - from) !== 1 || still.matches) return;
+  const fwd = to > from, m = G.moves[fwd ? from : to], r = m.color === 'w' ? 1 : 8, pairs = [[m.from, m.to]];
+  if (m.flags.includes('k')) pairs.push(['h' + r, 'f' + r]);
+  if (m.flags.includes('q')) pairs.push(['a' + r, 'd' + r]);
+  for (const [a, b] of pairs) {
+    const [src, dst] = fwd ? [a, b] : [b, a];
+    const el = $('board').querySelector(`use[data-sq="${dst}"]`);
+    if (!el) continue;
+    const [x1, y1] = sqXY(src), [x2, y2] = sqXY(dst);
+    el.parentNode.appendChild(el);
+    el.style.transition = 'none';
+    el.style.transform = `translate(${x1 - x2}px,${y1 - y2}px)`;
+    el.getBoundingClientRect();
+    requestAnimationFrame(() => requestAnimationFrame(() => { el.style.transition = 'transform .25s ease-out'; el.style.transform = 'translate(0px,0px)'; }));
+  }
+}
+function go(i){ const was = cur; cur = Math.max(0, Math.min(G.moves.length, i)); render(); slide(was, cur); }
 
 function gameAccuracy(c){
   const wins = G.an.map(a => winW(a.score));
@@ -584,7 +602,8 @@ $('fetch').onclick = async () => {
   }
 };
 $('games').onclick = e => { const b = e.target.closest('button.gm'); if (!b) return; const g = fetched[+b.dataset.g]; if (g) { $('pgn').value = g.pgn; start(g.pgn); } };
-$('user').value = store.get('ga-user') || '';
+$('user').value = store.get('ga-user') || 'RoTs7';
+if ($('user').value.trim()) $('fetch').onclick();
 showRecent();
 $('go').onclick = () => start($('pgn').value);
 $('sample').onclick = () => { $('pgn').value = SAMPLE; if (!$('user').value) $('user').value = 'you'; start(SAMPLE); };
