@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1">
 <title>Chess game review</title>
 <meta name="claude:search" content="A mobile-friendly chess game review tool. Paste a PGN and a Stockfish engine running in the browser steps through every move on a board, shows the engine's best move with a short reason, labels each move from brilliant to blunder, and gives accuracy and an estimated game rating. Similar to a post-game analysis or game report.">
 <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -120,7 +120,7 @@ button:disabled{opacity:.45}
     <div class="row" style="margin-top:8px"><button class="pri" id="pnext0">Random puzzle</button><button id="pdaily">Daily puzzle</button></div>
   </div>
   <div class="card recent hide" id="recentc"><h2>Recent reviews</h2><div id="recent"></div></div>
-  <p class="small mute">Labels and the game rating follow chess.com's ideas but use this page's own formulas, so numbers won't match chess.com exactly. Engine: Stockfish 18 lite (GPLv3). Pieces: Cburnett (CC BY-SA 3.0).</p>
+  <p class="small mute">Labels and the game rating follow chess.com's ideas but use this page's own formulas, so numbers won't match chess.com exactly. Engine: Stockfish 18 lite (GPLv3). Pieces: Cburnett (CC BY-SA 3.0). Version 6 (no double-tap zoom).</p>
 </section>
 
 <section id="review" class="hide">
@@ -851,6 +851,18 @@ $('psol').onclick = async () => {
   while (Z && Z.id === id && Z.step < Z.sol.length) { puzApply(Z.sol[Z.step]); Z.step++; drawPuz(true); await new Promise(r => setTimeout(r, 650)); }
   if (Z && Z.id === id) { Z.busy = false; puzFinish(false); }
 };
+// iOS Safari: stop quick double taps from zooming; replay the second tap as a click
+let lastTouch = 0;
+document.addEventListener('touchend', e => {
+  const now = Date.now(), quick = now - lastTouch < 350; lastTouch = now;
+  if (!quick || e.touches.length) return;
+  const t = e.changedTouches[0], el = document.elementFromPoint(t.clientX, t.clientY);
+  if (!el || el.closest('input,textarea,select')) return;
+  e.preventDefault();
+  const target = el.closest('button,a,svg') || el;
+  if (target.tagName === 'A') return target.click();
+  target.dispatchEvent(new MouseEvent('click', {bubbles: true, cancelable: true, clientX: t.clientX, clientY: t.clientY}));
+}, {passive: false});
 const graphRO = new ResizeObserver(() => { if (G) drawGraph(); }); graphRO.observe($('graph'));
 }
 </script>
